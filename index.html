@@ -103,6 +103,14 @@ details.past{margin-top:18px}details.past summary{cursor:pointer;font-weight:600
 .ib:disabled{opacity:.6;cursor:default}
 .ibox h2{margin:0 0 8px;font-size:18px}.ibox ol{padding-left:20px;margin:8px 0}.ibox li{margin:5px 0}.ibox .sm{color:var(--mu);font-size:13px;margin:0 0 6px}
 .ibox .x{float:right;background:none;border:0;font-size:22px;line-height:1;color:var(--mu);cursor:pointer}
+.det{margin-top:10px;border-top:1px dashed var(--bd);padding-top:8px}.det>summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--ac)}
+.det .ds{margin-top:12px}.det h4{margin:0 0 6px;font-size:14px}
+.det textarea{font:inherit;font-size:14px;color:var(--tx);background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:8px 9px;width:100%;resize:vertical}
+.det .up{margin:4px 0}.det .fl{font-size:14px;margin-bottom:6px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.det .cr{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-top:8px}.det .cr label{flex:0 1 180px}.det .cost{flex:1 1 260px;font-size:14px;line-height:1.6}.det .cost .big{font-size:17px}
+.det .hr{display:flex;gap:8px}.det .hr input{flex:1}
+.det .ft summary{cursor:pointer;font-size:13px;color:var(--mu);margin-top:12px}.det pre{white-space:pre-wrap;font:12px/1.4 ui-monospace,Consolas,monospace;background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:8px;max-height:320px;overflow:auto}
+.hotel{font-size:13px;margin-top:4px}
 </style>
 </head>
 <body>
@@ -605,6 +613,166 @@ function road(a, b) { // trasa samochodem (OSRM), zapamiętywana na urządzeniu
 }
 function myRole(c, me) { var n = norm(me); for (var i = 0; i < c.scrutineers.length; i++) if (norm(c.scrutineers[i].name) === n) return c.scrutineers[i].role || "Skrutiner"; return null }
 function gmaps(h, v) { return "https://www.google.com/maps/dir/?api=1&origin=" + h.lat + "," + h.lng + "&destination=" + v.lat + "," + v.lng + "&travelmode=driving" }
+function waze(v) { return "https://waze.com/ul?ll=" + v.lat + "," + v.lng + "&navigate=yes" }  /* na telefonie otwiera aplikację Waze (start z bieżącego położenia) */
+/* ===== Szczegóły turnieju: zaproszenie, warunki finansowe, dane do faktury, hotel =====
+   Zapis tylko na tym urządzeniu: teksty w pamięci przeglądarki, wczytany plik w bazie IndexedDB. */
+var INV = {}, OPEN = {}, DK = {};
+try { INV = JSON.parse(ls("turnieje_zapr")) || {} } catch (e) { INV = {} }
+function invGet(id) { return INV[id] || {} }
+function invSet(id, o) { INV[id] = Object.assign({}, INV[id] || {}, o); ls("turnieje_zapr", JSON.stringify(INV)) }
+var IDBP = null;
+function idb() { if (!IDBP) IDBP = new Promise(function (res, rej) { var r = indexedDB.open("turnieje-zaproszenia", 1); r.onupgradeneeded = function () { r.result.createObjectStore("pliki") }; r.onsuccess = function () { res(r.result) }; r.onerror = function () { rej(r.error) } }); return IDBP }
+function idbDo(mode, fn) { return idb().then(function (db) { return new Promise(function (res, rej) { var tx = db.transaction("pliki", mode), st = tx.objectStore("pliki"), rq = fn(st); tx.oncomplete = function () { res(rq && rq.result) }; tx.onerror = function () { rej(tx.error) } }) }) }
+
+/* --- odczyt tekstu z pliku --- */
+var PDFP = null;
+function pdfLib() { if (!PDFP) PDFP = new Promise(function (res, rej) { var s = document.createElement("script"); s.src = "lib/pdf.min.js"; s.onload = function () { pdfjsLib.GlobalWorkerOptions.workerSrc = "lib/pdf.worker.min.js"; res(pdfjsLib) }; s.onerror = function () { PDFP = null; rej(new Error("brak biblioteki PDF")) }; document.head.appendChild(s) }); return PDFP }
+function pdfText(buf) {
+  return pdfLib().then(function (L) { return L.getDocument({ data: buf }).promise }).then(function (doc) {
+    var out = [], ch = Promise.resolve();
+    for (var i = 1; i <= doc.numPages; i++) (function (n) { ch = ch.then(function () { return doc.getPage(n).then(function (p) { return p.getTextContent() }).then(function (tc) { out.push(tc.items.map(function (it) { return it.str + (it.hasEOL ? "\n" : "") }).join("")) }) }) })(i);
+    return ch.then(function () { return out.join("\n") });
+  });
+}
+function unzip(buf, names) { /* prosty odczyt jednego pliku z archiwum ZIP (docx, odt) */
+  var dv = new DataView(buf), u8 = new Uint8Array(buf), e = -1;
+  for (var i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 70000); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break }
+  if (e < 0) return Promise.reject(new Error("uszkodzony plik"));
+  var n = dv.getUint16(e + 10, true), p = dv.getUint32(e + 16, true), dec = new TextDecoder();
+  for (var k = 0; k < n; k++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    var meth = dv.getUint16(p + 10, true), cs = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
+    var nm = dec.decode(u8.subarray(p + 46, p + 46 + nl));
+    if (names.indexOf(nm) >= 0) {
+      var st = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true), data = u8.slice(st, st + cs);
+      if (meth === 0) return Promise.resolve(dec.decode(data));
+      return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
+    }
+    p += 46 + nl + xl + cl;
+  }
+  return Promise.reject(new Error("nie znaleziono treści dokumentu"));
+}
+function xmlText(x) {
+  return x.replace(/<w:tab\/>|<text:tab\/>/g, "\t").replace(/<w:br[^>]*\/>|<text:line-break\/>/g, "\n").replace(/<\/w:p>|<\/text:p>|<\/text:h>/g, "\n").replace(/<[^>]+>/g, "")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+}
+function fileText(f) {
+  var nm = f.name.toLowerCase();
+  if (/^image\//.test(f.type) || /\.(jpe?g|png|heic|webp)$/.test(nm)) return Promise.resolve({ text: "", why: "To zdjęcie – tekstu ze zdjęcia nie da się odczytać automatycznie. Plik jest zapisany; przepisz warunki i dane do faktury ręcznie." });
+  if (/\.doc$/.test(nm)) return Promise.resolve({ text: "", why: "Stary format Worda (.doc) nie jest obsługiwany. Zapisz zaproszenie jako PDF lub .docx i wczytaj ponownie – albo przepisz dane ręcznie." });
+  return f.arrayBuffer().then(function (buf) {
+    if (/\.pdf$/.test(nm) || f.type === "application/pdf") return pdfText(buf);
+    if (/\.docx$/.test(nm)) return unzip(buf, ["word/document.xml"]).then(xmlText);
+    if (/\.odt$/.test(nm)) return unzip(buf, ["content.xml"]).then(xmlText);
+    return new TextDecoder().decode(buf);
+  }).then(function (t) { t = String(t || ""); return { text: t, why: t.replace(/\s/g, "").length < 30 ? "W pliku nie ma tekstu (prawdopodobnie skan). Plik jest zapisany; przepisz warunki i dane do faktury ręcznie." : "" } });
+}
+
+/* --- wyszukanie warunków finansowych, stawki za km i danych do faktury --- */
+function extractInv(t) {
+  var L = t.replace(/\r/g, "").split("\n").map(function (s) { return s.replace(/[ \t ]+/g, " ").trim() }), flat = L.join("\n"), m, rate = null;
+  if ((m = flat.match(/(\d+(?:[.,]\d+)?)\s*(?:zł|pln|złotych|zl)\.?\s*(?:\/|za|na|x|\*)\s*(?:1\s*)?(?:km|kilometr)/i)) || (m = flat.match(/(?:\bkm\b|kilometr\w*)[^\n\d]{0,60}?(\d+[.,]\d+)\s*(?:zł|pln|zl)/i))) rate = parseFloat(m[1].replace(",", "."));
+  if (!(rate > 0 && rate < 10)) rate = null;
+  /* dane do faktury */
+  var IH = /dane do faktur|dane do rachunk|faktur\w*\s+(?:prosimy|proszę|prosze|należy|nalezy)|wystawi\w*\s+(?:na|faktur|rachun)|nabywc|płatnik|platnik|odbiorc\w*\s+faktur/i, inv = [], used = {}, hi = -1;
+  for (var i = 0; i < L.length; i++) if (IH.test(L[i])) { hi = i; break }
+  if (hi >= 0) {
+    var first = L[hi].split(/:\s*/).slice(1).join(": ").trim(); if (first) inv.push(first); used[hi] = 1;
+    for (var j = hi + 1, nip = false; j < L.length && inv.length < 8; j++) {
+      if (!L[j]) { if (inv.length >= 2) break; continue }
+      if (nip && !/regon|krs|bdo|konto|rachun/i.test(L[j])) break;
+      inv.push(L[j]); used[j] = 1; if (/\bNIP\b/i.test(L[j])) nip = true;
+    }
+  } else {
+    for (var k = 0; k < L.length; k++) if (/\bNIP\b[:\s]*[\dPL][\d\s-]{8,}/i.test(L[k])) { for (var b = Math.max(0, k - 3); b <= k; b++) if (L[b]) { inv.push(L[b]); used[b] = 1 } break }
+  }
+  /* warunki finansowe: wiersze o pieniądzach, dojazdach, noclegach itp. */
+  var FK = /finans|wynagrodz|honorar|stawk|zwrot|koszt|dojazd|podróż|podroz|przejazd|kilometr|\bkm\b|nocleg|hotel|zakwaterow|wyżywien|wyzywien|posiłk|posilk|obiad|kolacj|śniadani|diet|ryczałt|ryczalt|brutto|netto|\bzł\b|\bzl\b|\bpln\b|płatn|platn|przelew|umow/i, fin = [];
+  for (var n = 0; n < L.length && fin.length < 25; n++) {
+    if (used[n] || !L[n] || !FK.test(L[n])) continue;
+    fin.push(L[n]); used[n] = 1;
+    if (/:$/.test(L[n])) for (var q = n + 1; q < L.length && q <= n + 4 && L[q] && !used[q]; q++) { fin.push(L[q]); used[q] = 1 }
+  }
+  return { rate: rate, fin: fin.join("\n"), inv: inv.join("\n") };
+}
+
+/* --- wygląd sekcji --- */
+function zl(x) { return x.toLocaleString("pl-PL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " zł" }
+function lk(u, t) { return '<a href="' + esc(u) + '" target="_blank" rel="noopener">' + t + "</a>" }
+function gq(a) { return "https://www.google.com/maps/dir/?api=1&destination=" + encodeURIComponent(a) + "&travelmode=driving" }
+function wq(a) { return "https://waze.com/ul?q=" + encodeURIComponent(a) + "&navigate=yes" }
+function navHtml(h, v, hotel) {
+  var a = [];
+  if (v && v.lat) { if (h.lat) a.push(lk(gmaps(h, v), hotel ? "Do turnieju – Mapy Google" : "Trasa w Mapach Google")); a.push(lk(waze(v), hotel ? "Do turnieju – Waze" : "Nawiguj w Waze")) }
+  if (hotel) { a.push(lk(gq(hotel), "Do hotelu – Mapy Google")); a.push(lk(wq(hotel), "Do hotelu – Waze")); if (v && v.lat) a.push(lk("https://www.google.com/maps/dir/?api=1&origin=" + encodeURIComponent(hotel) + "&destination=" + v.lat + "," + v.lng + "&travelmode=driving", "Z hotelu do turnieju")) }
+  return a.join("");
+}
+function detHtml(c) {
+  var id = esc(c.id), x = invGet(c.id), has = !!(x.file || x.text);
+  return '<details class="det" data-det="' + id + '"' + (OPEN[c.id] ? " open" : "") + '><summary>Szczegóły turnieju' + (has ? ' <span class="tag">zaproszenie</span>' : "") + (x.hotel ? ' <span class="tag">hotel</span>' : "") + "</summary>"
+    + '<div class="ds"><h4>Zaproszenie</h4>'
+    + (x.file ? '<div class="fl">📄 <b>' + esc(x.file.name) + '</b> <span class="mu">wczytano ' + new Date(x.file.at).toLocaleDateString("pl-PL") + '</span> <button class="lb" data-open="' + id + '">Otwórz</button> <button class="lb" data-del="' + id + '">Usuń</button></div>' : "")
+    + '<label class="btn up">' + (x.file ? "Wczytaj inne zaproszenie" : "Wczytaj zaproszenie") + '<input type="file" accept=".pdf,.docx,.odt,.txt,application/pdf,image/*" data-inv="' + id + '" hidden></label>'
+    + '<p class="note" data-msg="' + id + '">' + esc(x.msg || "PDF lub Word (.docx). Aplikacja odczyta warunki finansowe, stawkę za kilometr i dane do faktury – sprawdź je i popraw w razie potrzeby.") + "</p></div>"
+    + '<div class="ds"><h4>Warunki finansowe</h4><textarea rows="7" data-f="fin" data-id="' + id + '" placeholder="Wynagrodzenie, zwrot kosztów dojazdu, nocleg, wyżywienie…">' + esc(x.fin || "") + "</textarea>"
+    + '<div class="cr"><label>Stawka za kilometr (zł)<input type="number" inputmode="decimal" step="0.01" min="0" data-f="rate" data-id="' + id + '" value="' + (x.rate != null ? x.rate : "") + '"></label><div class="cost" data-cost="' + id + '"></div></div></div>'
+    + '<div class="ds"><h4>Dane do faktury</h4><textarea rows="4" data-f="inv" data-id="' + id + '" placeholder="Nazwa, adres, NIP">' + esc(x.inv || "") + '</textarea><div class="row" style="margin-top:6px"><button class="btn g" data-copy="' + id + '">Kopiuj dane do faktury</button></div></div>'
+    + '<div class="ds"><h4>Hotel</h4><div class="hr"><input data-f="hotel" data-id="' + id + '" value="' + esc(x.hotel || "") + '" placeholder="np. Hotel Elbląg, ul. Grunwaldzka 49, Elbląg" autocomplete="off"><button class="btn" data-hsave="' + id + '">Zapisz</button></div>'
+    + '<p class="note">Po zapisaniu adresu na karcie turnieju (nad „Szczegółami”) pojawią się przyciski nawigacji: do turnieju, do hotelu i z hotelu do turnieju.</p></div>'
+    + (x.text ? '<details class="ft"><summary>Pełny tekst zaproszenia</summary><pre>' + esc(x.text) + "</pre></details>" : "")
+    + "</details>";
+}
+function fillCost(id) {
+  var el = document.querySelector('[data-cost="' + id + '"]'); if (!el) return;
+  var r = parseFloat(String(invGet(id).rate || "").replace(",", ".")), d = DK[id];
+  if (!(r > 0)) { el.innerHTML = '<span class="mu">Wpisz stawkę za km, aby policzyć zwrot za dojazd.</span>'; return }
+  if (d === undefined) { el.innerHTML = '<span class="mu">Liczę odległość…</span>'; return }
+  if (!d) { el.innerHTML = '<span class="none">Brak odległości do sali – nie da się policzyć.</span>'; return }
+  var one = d.km * r;
+  el.innerHTML = "Dojazd z domu: " + (d.ap ? "≈ " : "") + km(d.km) + " × " + r.toLocaleString("pl-PL", { maximumFractionDigits: 4 }) + " zł = <b>" + zl(one) + "</b> w jedną stronę<br>Tam i z powrotem: " + (d.ap ? "≈ " : "") + km(d.km * 2) + " = <b class=\"big\">" + zl(one * 2) + "</b>";
+}
+/* --- obsługa --- */
+document.addEventListener("toggle", function (e) { var d = e.target; if (d.matches && d.matches("details.det")) OPEN[d.getAttribute("data-det")] = d.open }, true);
+document.addEventListener("input", function (e) {
+  var t = e.target, f = t.getAttribute && t.getAttribute("data-f"), id = t.getAttribute && t.getAttribute("data-id"); if (!f || !id || f === "hotel") return;
+  var o = {}; o[f] = f === "rate" ? (t.value === "" ? null : parseFloat(t.value)) : t.value; invSet(id, o); if (f === "rate") fillCost(id);
+});
+document.addEventListener("keydown", function (e) { var t = e.target; if (e.key === "Enter" && t.getAttribute && t.getAttribute("data-f") === "hotel") { e.preventDefault(); saveHotel(t.getAttribute("data-id")) } });
+function saveHotel(id) { var i = document.querySelector('input[data-f="hotel"][data-id="' + id + '"]'); if (!i) return; invSet(id, { hotel: i.value.trim() }); OPEN[id] = true; mine() }
+document.addEventListener("change", function (e) {
+  var t = e.target, id = t.getAttribute && t.getAttribute("data-inv"); if (!id || !t.files || !t.files[0]) return;
+  var f = t.files[0], m = document.querySelector('[data-msg="' + id + '"]'); if (m) m.textContent = "Odczytuję „" + f.name + "”…";
+  idbDo("readwrite", function (st) { return st.put({ blob: f, name: f.name, type: f.type }, id) }).catch(function () { })
+    .then(function () { return fileText(f) })
+    .then(function (r) {
+      var x = r.text ? extractInv(r.text) : { rate: null, fin: "", inv: "" }, old = invGet(id), found = [];
+      if (x.fin) found.push("warunki finansowe"); if (x.rate) found.push("stawkę " + x.rate.toLocaleString("pl-PL", { maximumFractionDigits: 4 }) + " zł/km"); if (x.inv) found.push("dane do faktury");
+      invSet(id, { file: { name: f.name, at: Date.now() }, text: r.text.slice(0, 60000), fin: x.fin || old.fin || "", inv: x.inv || old.inv || "", rate: x.rate != null ? x.rate : (old.rate != null ? old.rate : null),
+        msg: r.why || (found.length ? "Odczytano: " + found.join(", ") + ". Sprawdź poniżej i popraw, jeśli trzeba." : "Nie znalazłem w zaproszeniu warunków ani danych do faktury – wpisz je ręcznie (pełny tekst zaproszenia jest na dole).") });
+      OPEN[id] = true; mine();
+    })
+    .catch(function (err) { if (m) m.innerHTML = '<span class="none">Nie udało się odczytać pliku (' + esc(err.message || err) + ").</span>" });
+});
+document.addEventListener("click", function (e) {
+  var b = e.target.closest && e.target.closest("[data-open],[data-del],[data-copy],[data-hsave]"); if (!b) return;
+  var id;
+  if ((id = b.getAttribute("data-hsave"))) { saveHotel(id); return }
+  if ((id = b.getAttribute("data-copy"))) { var t = invGet(id).inv || ""; (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { b.textContent = "Skopiowano ✓"; setTimeout(function () { b.textContent = "Kopiuj dane do faktury" }, 1500) }).catch(function () { b.textContent = "Nie udało się skopiować" }); return }
+  if ((id = b.getAttribute("data-open"))) {
+    var w = window.open("", "_blank");
+    idbDo("readonly", function (st) { return st.get(id) }).then(function (r) {
+      if (!r) { if (w) w.close(); alertBox("Pliku nie ma na tym urządzeniu (zaproszenie wczytano na innym urządzeniu albo dane przeglądarki zostały wyczyszczone)."); return }
+      var u = URL.createObjectURL(r.blob); if (w) w.location = u; else { var a = document.createElement("a"); a.href = u; a.download = r.name; a.click() }
+    });
+    return;
+  }
+  if ((id = b.getAttribute("data-del"))) {
+    if (b.textContent !== "Na pewno usunąć?") { b.textContent = "Na pewno usunąć?"; setTimeout(function () { b.textContent = "Usuń" }, 3000); return }
+    idbDo("readwrite", function (st) { return st.delete(id) }).catch(function () { });
+    var x = invGet(id); delete x.file; delete x.text; delete x.msg; INV[id] = x; ls("turnieje_zapr", JSON.stringify(INV)); OPEN[id] = true; mine();
+  }
+});
+function alertBox(t) { $("iot").textContent = "Zaproszenie"; $("iob").innerHTML = "<p>" + esc(t) + "</p>"; $("iov").hidden = false }
 function mine() {
   if (!D) return;
   var me = getMe(), h = getHome(), t = today();
@@ -618,7 +786,8 @@ function mine() {
       + (others.length ? '<div class="who">Razem z: ' + others.map(function (s) { return esc(s.name) + " " + roleTag(s.role) }).join(" · ") + "</div>" : "")
       + '<div class="dist" data-id="' + c.id + '">' + (v && v.lat && h.lat ? '<b>≈ ' + km(hav(h, v)) + '</b><span class="mu">w linii prostej · liczę trasę…</span>' : '<span class="none">Brak położenia sali – odległości nie da się policzyć.</span>') + "</div>"
       + ((c.dateEnd || c.dateStart) >= t ? '<div class="wx" data-id="' + esc(c.id) + '"><span class="mu">Pogoda: wczytuję prognozę…</span></div>' : "")
-      + '<div class="lnk">' + (v && v.lat && h.lat ? '<a href="' + gmaps(h, v) + '" target="_blank" rel="noopener">Trasa w Mapach Google</a>' : "") + (c.judgesUrl ? '<a href="' + esc(c.judgesUrl) + '" target="_blank" rel="noopener">Sędziowie i skrutinerzy</a>' : "") + (c.url ? '<a href="' + esc(c.url) + '" target="_blank" rel="noopener">Strona turnieju</a>' : "") + "</div></div>";
+      + (invGet(c.id).hotel ? '<div class="hotel">🏨 Hotel: ' + esc(invGet(c.id).hotel) + "</div>" : "")
+      + '<div class="lnk">' + navHtml(h, v, invGet(c.id).hotel) + (c.judgesUrl ? '<a href="' + esc(c.judgesUrl) + '" target="_blank" rel="noopener">Sędziowie i skrutinerzy</a>' : "") + (c.url ? '<a href="' + esc(c.url) + '" target="_blank" rel="noopener">Strona turnieju</a>' : "") + "</div>" + detHtml(c) + "</div>";
   };
   var hd = '<div class="sum"><div><span>Skrutiner</span><b style="font-size:16px">' + esc(me) + '</b></div><div><span>Nadchodzące turnieje</span><b>' + up.length + '</b></div><div><span>Razem w obie strony</span><b id="tot">…</b></div></div>';
   if (!my.length) { $("mine").innerHTML = hd + '<p class="note">W kalendarzu nie ma turniejów z przypisanym skrutinerem „' + esc(me) + '”. Sprawdź pisownię nazwiska w zakładce „Strona źródłowa” albo poczekaj na opublikowanie obsady.</p>'; $("tot").textContent = "0 km"; return }
@@ -630,8 +799,10 @@ function mine() {
   my.forEach(function (c) {
     var v = c.venues.filter(function (x) { return x.lat })[0], el = document.querySelector('.dist[data-id="' + c.id + '"]'), isUp = up.indexOf(c) >= 0;
     var done = function (x, ap) { if (!isUp) return; sum += x; if (ap) approx = true; if (--pend === 0) $("tot").textContent = (approx ? "≈ " : "") + km(sum * 2) };
-    if (!v || !h.lat) { done(0, true); return }
+    if (!v || !h.lat) { DK[c.id] = null; fillCost(c.id); done(0, true); return }
+    fillCost(c.id);
     road(h, v).then(function (r) {
+      DK[c.id] = r ? { km: r.km } : { km: hav(h, v) * 1.25, ap: true }; fillCost(c.id);
       if (!el) return;
       if (r) { el.innerHTML = "<b>" + km(r.km) + '</b><span>drogą · ok. ' + hm(r.s) + ' jazdy</span><span class="mu">w jedną stronę · ' + km(hav(h, v)) + " w linii prostej</span>"; done(r.km) }
       else { el.innerHTML = "<b>≈ " + km(hav(h, v)) + '</b><span class="mu">w linii prostej (trasa drogowa chwilowo niedostępna)</span>'; done(hav(h, v) * 1.25, true) }
@@ -733,7 +904,7 @@ if ("serviceWorker" in navigator && /^https?:/.test(location.protocol)) navigato
     var dp = window.__dp; if (!dp) return; window.__dp = null; waiting = false; clearInterval(tick); ov.hidden = true;
     dp.prompt(); dp.userChoice.then(function (c) { if (c.outcome === "accepted") done() }).catch(function () { });
   }
-  function show(html) { ob.innerHTML = html; ov.hidden = false }
+  function show(html) { document.getElementById("iot").textContent = "Zainstaluj aplikację"; ob.innerHTML = html; ov.hidden = false }
   function manual() {
     var ua = navigator.userAgent, why = '<p class="sm">Przeglądarka nie udostępniła instalacji jednym kliknięciem – najczęściej dlatego, że aplikacja jest już zainstalowana na tym urządzeniu albo okno instalacji zostało wcześniej zamknięte (Chrome blokuje je wtedy na jakiś czas). Zainstaluj ją ręcznie:</p>', steps;
     if (/Android/.test(ua)) steps = "<ol><li>Stuknij menu <b>⋮</b> w prawym górnym rogu Chrome.</li><li>Wybierz <b>Zainstaluj aplikację</b> (albo <b>Dodaj do ekranu głównego</b> → <b>Zainstaluj</b>).</li></ol>";

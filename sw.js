@@ -1,10 +1,10 @@
 // Pamięć podręczna do pracy bez internetu.
 // Po zmianie plików aplikacji zmień numer wersji.
-const CACHE = "turnieje-v3";
+const CACHE = "turnieje-v5";
 const FILES = [
   "./", "index.html", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png",
-  "data/turnieje.json"
+  "data/turnieje.json", "lib/pdf.min.js", "lib/pdf.worker.min.js"
 ];
 
 self.addEventListener("install", e => {
