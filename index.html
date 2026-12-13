@@ -111,6 +111,7 @@ details.past{margin-top:18px}details.past summary{cursor:pointer;font-weight:600
 .det .hr{display:flex;gap:8px}.det .hr input{flex:1}
 .det .ft summary{cursor:pointer;font-size:13px;color:var(--mu);margin-top:12px}.det pre{white-space:pre-wrap;font:12px/1.4 ui-monospace,Consolas,monospace;background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:8px;max-height:320px;overflow:auto}
 .hotel{font-size:13px;margin-top:4px}
+.det .cr label{flex:0 1 200px}.det table.fin{border-collapse:collapse;margin-top:10px;font-size:14px;min-width:280px}.det .fin th{text-align:left;font-weight:500;color:var(--mu);padding:4px 16px 4px 0;vertical-align:top}.det .fin td{padding:4px 0;text-align:right}.det .fin tr.tot th,.det .fin tr.tot td{border-top:1px solid var(--bd);padding-top:8px;font-weight:700;color:var(--tx);font-size:17px}
 </style>
 </head>
 <body>
@@ -693,7 +694,16 @@ function extractInv(t) {
     fin.push(L[n]); used[n] = 1;
     if (/:$/.test(L[n])) for (var q = n + 1; q < L.length && q <= n + 4 && L[q] && !used[q]; q++) { fin.push(L[q]); used[q] = 1 }
   }
-  return { rate: rate, fin: fin.join("\n"), inv: inv.join("\n") };
+  /* kwota wynagrodzenia: pierwszy wiersz o wynagrodzeniu z kwotą (bez stawki za km) */
+  var pay = null, payDay = false, payType = "", PK = /wynagrodz|honorar|gaż|gaz[ay]\b|za prac|za udział|za udzial|stawka dzienn|ryczałt|ryczalt/i, AM = /(\d{1,3}(?:[ \u00a0.]\d{3})+|\d+)(?:,(\d{1,2}))?\s*(?:zł|pln|zl|złotych)/i;
+  for (var z = 0; z < L.length; z++) {
+    var ln = L[z]; if (!PK.test(ln) || /\bkm\b|kilometr/i.test(ln)) continue;
+    var seg = ln + (AM.test(ln) ? "" : " " + (L[z + 1] || "")), am = seg.match(AM); if (!am) continue;
+    pay = parseFloat(am[1].replace(/[ \u00a0.]/g, "") + "." + (am[2] || "0"));
+    payDay = /za\s+(?:każdy\s+|kazdy\s+)?dzień|za\s+(?:każdy\s+)?dzien|dzienn|\/\s*dzie|za\s+dobę|za\s+dzień\s+pracy/i.test(seg);
+    payType = /brutto/i.test(seg) ? "brutto" : /netto/i.test(seg) ? "netto" : ""; break;
+  }
+  return { rate: rate, fin: fin.join("\n"), inv: inv.join("\n"), pay: pay, payDay: payDay, payType: payType };
 }
 
 /* --- wygląd sekcji --- */
@@ -714,8 +724,11 @@ function detHtml(c) {
     + (x.file ? '<div class="fl">📄 <b>' + esc(x.file.name) + '</b> <span class="mu">wczytano ' + new Date(x.file.at).toLocaleDateString("pl-PL") + '</span> <button class="lb" data-open="' + id + '">Otwórz</button> <button class="lb" data-del="' + id + '">Usuń</button></div>' : "")
     + '<label class="btn up">' + (x.file ? "Wczytaj inne zaproszenie" : "Wczytaj zaproszenie") + '<input type="file" accept=".pdf,.docx,.odt,.txt,application/pdf,image/*" data-inv="' + id + '" hidden></label>'
     + '<p class="note" data-msg="' + id + '">' + esc(x.msg || "PDF lub Word (.docx). Aplikacja odczyta warunki finansowe, stawkę za kilometr i dane do faktury – sprawdź je i popraw w razie potrzeby.") + "</p></div>"
-    + '<div class="ds"><h4>Warunki finansowe</h4><textarea rows="7" data-f="fin" data-id="' + id + '" placeholder="Wynagrodzenie, zwrot kosztów dojazdu, nocleg, wyżywienie…">' + esc(x.fin || "") + "</textarea>"
-    + '<div class="cr"><label>Stawka za kilometr (zł)<input type="number" inputmode="decimal" step="0.01" min="0" data-f="rate" data-id="' + id + '" value="' + (x.rate != null ? x.rate : "") + '"></label><div class="cost" data-cost="' + id + '"></div></div></div>'
+    + '<div class="ds"><h4>Warunki finansowe</h4>'
+    + '<div class="cr"><label>Wynagrodzenie (zł)<input type="number" inputmode="decimal" step="0.01" min="0" data-f="pay" data-id="' + id + '" value="' + (x.pay != null ? x.pay : "") + '"></label>'
+    + '<label>Stawka za kilometr (zł)<input type="number" inputmode="decimal" step="0.01" min="0" data-f="rate" data-id="' + id + '" value="' + (x.rate != null ? x.rate : "") + '"></label></div>'
+    + (x.payNote ? '<p class="note" style="margin:6px 0 0">' + esc(x.payNote) + "</p>" : "")
+    + '<div class="cost" data-cost="' + id + '"></div></div>'
     + '<div class="ds"><h4>Dane do faktury</h4><textarea rows="4" data-f="inv" data-id="' + id + '" placeholder="Nazwa, adres, NIP">' + esc(x.inv || "") + '</textarea><div class="row" style="margin-top:6px"><button class="btn g" data-copy="' + id + '">Kopiuj dane do faktury</button></div></div>'
     + '<div class="ds"><h4>Hotel</h4><div class="hr"><input data-f="hotel" data-id="' + id + '" value="' + esc(x.hotel || "") + '" placeholder="np. Hotel Elbląg, ul. Grunwaldzka 49, Elbląg" autocomplete="off"><button class="btn" data-hsave="' + id + '">Zapisz</button></div>'
     + '<p class="note">Po zapisaniu adresu na karcie turnieju (nad „Szczegółami”) pojawią się przyciski nawigacji: do turnieju, do hotelu i z hotelu do turnieju.</p></div>'
@@ -724,18 +737,20 @@ function detHtml(c) {
 }
 function fillCost(id) {
   var el = document.querySelector('[data-cost="' + id + '"]'); if (!el) return;
-  var r = parseFloat(String(invGet(id).rate || "").replace(",", ".")), d = DK[id];
-  if (!(r > 0)) { el.innerHTML = '<span class="mu">Wpisz stawkę za km, aby policzyć zwrot za dojazd.</span>'; return }
-  if (d === undefined) { el.innerHTML = '<span class="mu">Liczę odległość…</span>'; return }
-  if (!d) { el.innerHTML = '<span class="none">Brak odległości do sali – nie da się policzyć.</span>'; return }
-  var one = d.km * r;
-  el.innerHTML = "Dojazd z domu: " + (d.ap ? "≈ " : "") + km(d.km) + " × " + r.toLocaleString("pl-PL", { maximumFractionDigits: 4 }) + " zł = <b>" + zl(one) + "</b> w jedną stronę<br>Tam i z powrotem: " + (d.ap ? "≈ " : "") + km(d.km * 2) + " = <b class=\"big\">" + zl(one * 2) + "</b>";
+  var x = invGet(id), r = parseFloat(x.rate), pay = parseFloat(x.pay), d = DK[id], rows = [], tot = 0, ok = true;
+  if (pay >= 0) { rows.push("<tr><th>Wynagrodzenie</th><td>" + zl(pay) + "</td></tr>"); tot += pay } else { rows.push('<tr><th>Wynagrodzenie</th><td class="mu">wpisz kwotę</td></tr>'); ok = false }
+  if (!(r > 0)) { rows.push('<tr><th>Dojazd tam i z powrotem</th><td class="mu">wpisz stawkę za km</td></tr>'); ok = false }
+  else if (d === undefined) { rows.push('<tr><th>Dojazd tam i z powrotem</th><td class="mu">liczę odległość…</td></tr>'); ok = false }
+  else if (!d) { rows.push('<tr><th>Dojazd tam i z powrotem</th><td class="none">brak odległości do sali</td></tr>'); ok = false }
+  else { var two = d.km * 2 * r; tot += two; rows.push("<tr><th>Dojazd tam i z powrotem</th><td>" + zl(two) + '<br><span class="mu">' + (d.ap ? "≈ " : "") + km(d.km * 2) + " × " + r.toLocaleString("pl-PL", { maximumFractionDigits: 4 }) + " zł (w jedną stronę " + km(d.km) + ")</span></td></tr>") }
+  rows.push('<tr class="tot"><th>Razem</th><td>' + (ok ? zl(tot) : tot ? '<span class="mu">' + zl(tot) + " – niepełne</span>" : "–") + "</td></tr>");
+  el.innerHTML = '<table class="fin">' + rows.join("") + "</table>";
 }
 /* --- obsługa --- */
 document.addEventListener("toggle", function (e) { var d = e.target; if (d.matches && d.matches("details.det")) OPEN[d.getAttribute("data-det")] = d.open }, true);
 document.addEventListener("input", function (e) {
   var t = e.target, f = t.getAttribute && t.getAttribute("data-f"), id = t.getAttribute && t.getAttribute("data-id"); if (!f || !id || f === "hotel") return;
-  var o = {}; o[f] = f === "rate" ? (t.value === "" ? null : parseFloat(t.value)) : t.value; invSet(id, o); if (f === "rate") fillCost(id);
+  var o = {}; o[f] = f === "rate" || f === "pay" ? (t.value === "" ? null : parseFloat(t.value)) : t.value; if (f === "pay") o.payNote = ""; invSet(id, o); if (f === "rate" || f === "pay") fillCost(id);
 });
 document.addEventListener("keydown", function (e) { var t = e.target; if (e.key === "Enter" && t.getAttribute && t.getAttribute("data-f") === "hotel") { e.preventDefault(); saveHotel(t.getAttribute("data-id")) } });
 function saveHotel(id) { var i = document.querySelector('input[data-f="hotel"][data-id="' + id + '"]'); if (!i) return; invSet(id, { hotel: i.value.trim() }); OPEN[id] = true; mine() }
@@ -746,8 +761,10 @@ document.addEventListener("change", function (e) {
     .then(function () { return fileText(f) })
     .then(function (r) {
       var x = r.text ? extractInv(r.text) : { rate: null, fin: "", inv: "" }, old = invGet(id), found = [];
-      if (x.fin) found.push("warunki finansowe"); if (x.rate) found.push("stawkę " + x.rate.toLocaleString("pl-PL", { maximumFractionDigits: 4 }) + " zł/km"); if (x.inv) found.push("dane do faktury");
-      invSet(id, { file: { name: f.name, at: Date.now() }, text: r.text.slice(0, 60000), fin: x.fin || old.fin || "", inv: x.inv || old.inv || "", rate: x.rate != null ? x.rate : (old.rate != null ? old.rate : null),
+      var cc = D && D.comps.filter(function (k) { return String(k.id) === String(id) })[0], nd = cc ? Math.round((pd(cc.dateEnd || cc.dateStart) - pd(cc.dateStart)) / 864e5) + 1 : 1, payNote = "";
+      if (x.pay != null) { payNote = "Z zaproszenia: " + zl(x.pay) + (x.payType ? " " + x.payType : "") + (x.payDay ? " za dzień" : ""); if (x.payDay && nd > 1) { payNote += " × " + nd + " dni turnieju"; x.pay = Math.round(x.pay * nd * 100) / 100 } }
+      if (x.pay != null) found.push("wynagrodzenie " + zl(x.pay)); if (x.rate) found.push("stawkę " + x.rate.toLocaleString("pl-PL", { maximumFractionDigits: 4 }) + " zł/km"); if (x.inv) found.push("dane do faktury");
+      invSet(id, { file: { name: f.name, at: Date.now() }, text: r.text.slice(0, 60000), fin: x.fin || old.fin || "", pay: x.pay != null ? x.pay : (old.pay != null ? old.pay : null), payNote: x.pay != null ? payNote : (old.payNote || ""), inv: x.inv || old.inv || "", rate: x.rate != null ? x.rate : (old.rate != null ? old.rate : null),
         msg: r.why || (found.length ? "Odczytano: " + found.join(", ") + ". Sprawdź poniżej i popraw, jeśli trzeba." : "Nie znalazłem w zaproszeniu warunków ani danych do faktury – wpisz je ręcznie (pełny tekst zaproszenia jest na dole).") });
       OPEN[id] = true; mine();
     })
