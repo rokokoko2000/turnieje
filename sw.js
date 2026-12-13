@@ -1,6 +1,6 @@
 // Pamięć podręczna do pracy bez internetu.
 // Po zmianie plików aplikacji zmień numer wersji.
-const CACHE = "turnieje-v2";
+const CACHE = "turnieje-v3";
 const FILES = [
   "./", "index.html", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png",
