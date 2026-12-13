@@ -241,7 +241,7 @@ try { RM = JSON.parse(ls("turnieje_usunieci")) || {} } catch (e) { RM = {} }
 function rmKey(id, name) { return id + "|" + norm(name) }
 function applyX() {
   if (!D) return;
-  D.comps.forEach(function (c) { if (!c._all) c._all = c.scrutineers; c.scrutineers = c._all.filter(function (s) { return !RM[rmKey(c.id, s.name)] }) });
+  D.comps.forEach(function (c) { if (!c._all) c._all = c.scrutineers; var u = {}; c.scrutineers = c._all.filter(function (s) { var k = norm(s.name); if (u[k] || RM[rmKey(c.id, s.name)]) return false; u[k] = 1; return true }) });  /* bez powtórzeń (kilka paneli na jednej stronie) */
 }
 function rawComps() { return (D ? D.comps : []).map(function (c) { var o = Object.assign({}, c); if (o._all) o.scrutineers = o._all; delete o._all; return o }) }
 function saveRM() {
@@ -318,20 +318,27 @@ function parseCal(tree) {
     return { city: x.g[0], name: x.g[1], dateStart: x.date, dateEnd: addDays(x.date, dn - 1), link: x.link };
   });
 }
-/* zakładka Sędziowie -> skrutinerzy */
+/* zakładka Sędziowie -> skrutinerzy
+   Strona może mieć kilka paneli (Sędziowie główni → Sędziowie → Skrutinerzy) – bierzemy tylko listy „Skrutinerzy”,
+   każdą do następnego nagłówka, i łączymy je bez powtórzeń. */
+var RANK = { "Główny skrutiner": 3, "Skrutiner": 2, "Stażysta": 1 };
 function parseJudges(t) {
-  var mm = t.match(/(^|\n)\s*Skrutinerzy\s*\n/); if (!mm) return [];
-  var out = [];
-  t.slice(mm.index + mm[0].length).split("\n").some(function (ln) {
-    ln = ln.trim(); if (!ln) return false;
-    var dash = ln.lastIndexOf(" - "); if (dash < 0) return true;
+  var out = [], seen = {}, on = false;
+  t.split("\n").forEach(function (ln) {
+    ln = ln.trim(); if (!ln) return;
+    if (/^Skrutinerzy$/i.test(ln)) { on = true; return }
+    if (!on) return;
+    if (/^Sędziowie( główni)?$/i.test(ln) || /\(\d[\d.\s-]*\d\)$/.test(ln)) { on = false; return }  /* nagłówek albo tytuł kolejnego panelu */
+    var dash = ln.lastIndexOf(" - "); if (dash < 0) { on = false; return }
     var left = ln.slice(0, dash).trim(), right = ln.slice(dash + 3).trim(), org = "", m = right.match(/^(.*?)\s*\[([^\]]*)\]\s*$/);
     if (m) { right = m[1]; org = m[2] }
     var role = (left.match(/\(([^)]+)\)/) || [])[1] || "Skrutiner";
     var name = left.split(/\s\(|\s(?=(?:PZST|WDSF|ZTN)[-\s])/)[0].trim();
     var lic = left.slice(name.length).replace(/^\s*\([^)]*\)\s*/, "").trim();
-    if (name) out.push({ name: name, role: role, city: right, org: org, lic: lic });
-    return false;
+    if (!name) return;
+    var k = norm(name).toLowerCase();
+    if (k in seen) { var o = out[seen[k]]; if ((RANK[role] || 0) > (RANK[o.role] || 0)) o.role = role; return }
+    seen[k] = out.length; out.push({ name: name, role: role, city: right, org: org, lic: lic });
   });
   return out;
 }
