@@ -1,56 +1,17 @@
 {
   "id": "./",
-  "name": "Moje aplikacje",
-  "short_name": "Aplikacje",
-  "description": "Zestaw aplikacji: Pomiar oświetlenia awaryjnego, Turnieje i skrutinerzy",
+  "name": "Turnieje i skrutinerzy",
+  "short_name": "Turnieje",
+  "description": "Turnieje tańca sportowego z kalendarza PZST i przypisani skrutinerzy, Moje turnieje z odległością od domu",
   "lang": "pl",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f4f5f2",
-  "theme_color": "#1f5fbf",
+  "background_color": "#f6f6f3",
+  "theme_color": "#7a2faa",
   "icons": [
-    {
-      "src": "icons/icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "icons/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "icons/icon-maskable-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
-    }
-  ],
-  "shortcuts": [
-    {
-      "name": "Pomiar oświetlenia awaryjnego",
-      "url": "apps/oswietlenie/",
-      "icons": [
-        {
-          "src": "apps/oswietlenie/icon.png",
-          "sizes": "256x256",
-          "type": "image/png"
-        }
-      ]
-    },
-    {
-      "name": "Moje turnieje",
-      "url": "apps/turnieje/",
-      "icons": [
-        {
-          "src": "apps/turnieje/icon.png",
-          "sizes": "256x256",
-          "type": "image/png"
-        }
-      ]
-    }
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }
