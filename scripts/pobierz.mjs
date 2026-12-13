@@ -24,17 +24,31 @@ async function get(url, opt = {}, tries = 3) {
 const decode = (s) => s.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
 
 // --- skrutinerzy z HTML zakładki „Sędziowie”
+// Na jednej stronie może być kilka paneli sędziowskich (każdy: Sędziowie główni → Sędziowie → Skrutinerzy).
+// Bierzemy tylko listy pod nagłówkiem „Skrutinerzy” – każdą do następnego nagłówka – i łączymy je bez powtórzeń.
+const PARSER = 2; // zmiana numeru = ponowne sprawdzenie wszystkich turniejów
+const RANK = { "Główny skrutiner": 3, "Skrutiner": 2, "Stażysta": 1 };
+const nkey = (s) => norm(s).toLowerCase();
 function judges(html) {
-  const i = html.search(/<h4[^>]*>\s*Skrutinerzy\s*<\/h4>/); if (i < 0) return [];
-  const part = html.slice(i).split(/<\/main>/)[0];
-  return [...part.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => {
-    const li = m[1];
-    const role = norm(decode((li.match(/<strong>([\s\S]*?)<\/strong>/) || [, ""])[1])).replace(/^\(|\)$/g, "") || "Skrutiner";
-    const lic = [...li.matchAll(/<span[^>]*class="badge[^"]*"[^>]*>([\s\S]*?)<\/span>/g)].map((b) => norm(decode(b[1]))).join(", ");
-    const rest = norm(decode(li.replace(/<strong>[\s\S]*?<\/strong>/g, "").replace(/<span[\s\S]*?<\/span>/g, "")));
-    const mm = rest.match(/^(.*?)\s+-\s+(.*?)\s*(?:\[([^\]]*)\])?$/);
-    return { name: mm ? mm[1] : rest, role, city: mm ? mm[2] : "", org: mm && mm[3] ? mm[3] : "", lic };
-  }).filter((s) => s.name);
+  const body = html.split(/<\/main>/)[0], out = [], seen = {};
+  const re = /<h4[^>]*>\s*Skrutinerzy\s*<\/h4>/g; let m;
+  while ((m = re.exec(body))) {
+    const rest = body.slice(m.index + m[0].length), stop = rest.search(/<h[1-4][\s>]/);
+    const part = stop < 0 ? rest : rest.slice(0, stop);
+    for (const x of part.matchAll(/<li>([\s\S]*?)<\/li>/g)) {
+      const li = x[1];
+      const role = norm(decode((li.match(/<strong>([\s\S]*?)<\/strong>/) || [, ""])[1])).replace(/^\(|\)$/g, "") || "Skrutiner";
+      const lic = [...li.matchAll(/<span[^>]*class="badge[^"]*"[^>]*>([\s\S]*?)<\/span>/g)].map((b) => norm(decode(b[1]))).join(", ");
+      const rest2 = norm(decode(li.replace(/<strong>[\s\S]*?<\/strong>/g, "").replace(/<span[\s\S]*?<\/span>/g, "")));
+      const mm = rest2.match(/^(.*?)\s+-\s+(.*?)\s*(?:\[([^\]]*)\])?$/);
+      const s = { name: mm ? mm[1] : rest2, role, city: mm ? mm[2] : "", org: mm && mm[3] ? mm[3] : "", lic };
+      if (!s.name) continue;
+      const k = nkey(s.name);
+      if (k in seen) { const o = out[seen[k]]; if ((RANK[s.role] || 0) > (RANK[o.role] || 0)) o.role = s.role; continue; }
+      seen[k] = out.length; out.push(s);
+    }
+  }
+  return out;
 }
 
 const old = JSON.parse(await readFile(FILE, "utf8").catch(() => '{"comps":[]}'));
@@ -64,8 +78,8 @@ const comps = list.map((c) => {
   };
 });
 
-// --- skrutinerzy: nadchodzące zawsze, archiwalne tylko gdy jeszcze ich nie mamy (zmieniają się rzadko)
-const need = comps.filter((c) => c.dateEnd >= ymd(new Date(Date.now() - 14 * 864e5)) || !c.scrutineers.length);
+// --- skrutinerzy: nadchodzące zawsze, archiwalne tylko gdy jeszcze ich nie mamy (zmieniają się rzadko) albo po zmianie sposobu odczytu
+const need = comps.filter((c) => c.dateEnd >= ymd(new Date(Date.now() - 14 * 864e5)) || !c.scrutineers.length || old.parser !== PARSER);
 let i = 0, fails = 0;
 async function worker() {
   while (i < need.length) {
@@ -132,6 +146,6 @@ for (const k of wk) {
 }
 const weather = Object.keys(loc).length ? { fetched: new Date().toISOString(), loc } : old.weather || null;
 
-const out = { updated: new Date().toISOString(), source: CAL, routes, weather, comps: all };
+const out = { updated: new Date().toISOString(), source: CAL, parser: PARSER, routes, weather, comps: all };
 await writeFile(FILE, JSON.stringify(out));
 console.log("Zapisano", all.length, "turniejów, z czego", all.filter((c) => c.scrutineers.length).length, "ze skrutinerami.");
